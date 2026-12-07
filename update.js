@@ -34,15 +34,16 @@ async function fetchHoyoNews(gid, gameId) {
   const now = Date.now();
   const m = META[gid];
   try {
-    const base = ['https://bbs-api-os', 'hoyolab.com', 'community', 'painter', 'wapi', 'getNewsList'].join('/').replace('os/', 'os.');
+    const base = ['https://bbs-api-os', 'hoyolab.com', 'community', 'post', 'wapi', 'getNewsList'].join('/').replace('os/', 'os.');
     const url = `${base}?gids=${gameId}&page_size=25&type=1`;
     const res = await fetch(url, {
       headers: {
         'x-rpc-language': 'ru-ru',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
       }
     });
     console.log(`HoYoLAB (${gid}) статус:`, res.status);
+    if (!res.ok) return resList;
     const json = await res.json();
     const posts = json?.data?.list || [];
     console.log(`HoYoLAB (${gid}) найдено постов:`, posts.length);
@@ -57,7 +58,6 @@ async function fetchHoyoNews(gid, gameId) {
       const dates = extractDates(title + ' ' + desc);
       if (dates && dates.eTs <= now) continue;
 
-      // Если пост опубликован больше 25 дней назад и в нём нет дат — пропускаем
       const createdTs = (post.created_at || 0) * 1000;
       if (!dates && createdTs && (now - createdTs > 25 * 864e5)) continue;
 
@@ -86,15 +86,17 @@ async function fetchWuwaNews() {
   const now = Date.now();
   const m = META.wuwa;
   try {
-    const url = ['https://hw-media-cdn-mingchao', 'kurogame.com', 'akiwebsite', 'website2.0', 'json', 'G152', 'en', 'MainMenu.json'].join('/').replace('mingchao/', 'mingchao.');
+    const url = ['https://hw-media-cdn-mingchao', 'kurogame.com', 'akiwebsite', 'website2.0', 'json', 'G152', 'en', 'Information.json'].join('/').replace('mingchao/', 'mingchao.');
     const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
     console.log('Kuro Games (WuWa) статус:', res.status);
+    if (!res.ok) return resList;
     const json = await res.json();
-    const news = json?.News || json?.news || [];
-    console.log('Kuro Games (WuWa) найдено новостей:', news.length);
+    const news = Array.isArray(json) ? json : (json?.list || json?.data || Object.values(json).flat());
+    console.log('Kuro Games (WuWa) найдено записей:', news.length);
 
     for (const item of news.slice(0, 25)) {
-      const title = (item.title || item.Title || '').trim();
+      if (!item || typeof item !== 'object') continue;
+      const title = (item.title || item.Title || item.articleTitle || '').trim();
       const desc = item.content || item.summary || '';
       if (!/event|challenge|commemorative|version|reward|preview|update/i.test(title)) continue;
       if (/winner|fanart|cosplay/i.test(title)) continue;
@@ -104,7 +106,7 @@ async function fetchWuwaNews() {
 
       const pulls = +(m.defRew / m.cost).toFixed(1);
       resList.push({
-        id: `kuro_wuwa_${item.id || Math.random().toString(36).slice(2, 8)}`,
+        id: `kuro_wuwa_${item.id || item.articleId || Math.random().toString(36).slice(2, 8)}`,
         gid: 'wuwa',
         g: m.g,
         c: m.c,
