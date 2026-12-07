@@ -161,7 +161,13 @@ async function run() {
   } catch (e) {}
 
   const now = Date.now();
-  const activeManual = manual.filter(ev => !ev.e || new Date(ev.e).getTime() > now);
+  const activeManual = manual.filter(ev => {
+    // 1. Удаляем событие, если истекла дата окончания
+    if (ev.e && new Date(ev.e).getTime() <= now) return false;
+    // 2. Если стоит флаг onlyFut: true — удаляем заглушку сразу после наступления даты старта
+    if (ev.onlyFut && ev.s && new Date(ev.s).getTime() <= now) return false;
+    return true;
+  });
 
   const [hsr, zzz, wuwa] = await Promise.all([
     fetchHoyoNews('hsr', 6),
