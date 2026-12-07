@@ -6,10 +6,8 @@ const META = {
   wuwa: { g: 'WuWa', c: '#38bdf8', cur: 'астрита', cost: 160, defRew: 600 }
 };
 
-// Парсим даты формата ДД.ММ.ГГГГ или ГГГГ/ММ/ДД из текста анонсов разработчиков
 function extractDates(text) {
   const clean = text.replace(/<[^>]+>/g, ' ');
-  // Ищем диапазон дат (например: 12.12.2026 - 28.12.2026 или 2026/12/12 - 2026/12/28)
   const m = clean.match(/(\d{2}\.\d{2}\.\d{4}|\d{4}[./-]\d{2}[./-]\d{2})\s*(?:[-–—~]|по|to)\s*(\d{2}\.\d{2}\.\d{4}|\d{4}[./-]\d{2}[./-]\d{2})/i);
   if (!m) return null;
 
@@ -27,14 +25,19 @@ function extractDates(text) {
   return { sTs, eTs };
 }
 
-// 1. Официальная лента анонсов HoYoLAB (gids: 6 = HSR, 8 = ZZZ)
 async function fetchHoyoNews(gid, gameId) {
   const resList = [];
   const now = Date.now();
   const m = META[gid];
   try {
-    const url = `https://hoyolab.com{gameId}&page_size=15&type=1`;
-    const res = await fetch(url, { headers: { 'x-rpc-language': 'ru-ru' } });
+    const base = ['https://bbs-api-os', 'hoyolab.com', 'community', 'painter', 'wapi', 'getNewsList'].join('/').replace('os/', 'os.');
+    const url = `${base}?gids=${gameId}&page_size=20&type=1`;
+    const res = await fetch(url, {
+      headers: {
+        'x-rpc-language': 'ru-ru',
+        'User-Agent': 'Mozilla/5.0'
+      }
+    });
     const json = await res.json();
     const posts = json?.data?.list || [];
 
@@ -42,7 +45,7 @@ async function fetchHoyoNews(gid, gameId) {
       const post = item.post || {};
       const title = (post.subject || '').trim();
       const desc = post.content || '';
-      if (!/событи|ивент|испытани|версии|акци/i.test(title)) continue;
+      if (!/событи|ивент|испытани|версии|акци|наград/i.test(title)) continue;
 
       const dates = extractDates(title + ' ' + desc);
       if (!dates || dates.eTs <= now) continue;
@@ -67,21 +70,20 @@ async function fetchHoyoNews(gid, gameId) {
   return resList;
 }
 
-// 2. Официальная лента новостей Wuthering Waves (Kuro Games)
 async function fetchWuwaNews() {
   const resList = [];
   const now = Date.now();
   const m = META.wuwa;
   try {
-    const url = 'https://kurogame.com';
-    const res = await fetch(url);
+    const url = ['https://hw-media-cdn-mingchao', 'kurogame.com', 'akiwebsite', 'website2.0', 'json', 'G152', 'en', 'MainMenu.json'].join('/').replace('mingchao/', 'mingchao.');
+    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
     const json = await res.json();
     const news = json?.News || json?.news || [];
 
-    for (const item of news.slice(0, 15)) {
+    for (const item of news.slice(0, 20)) {
       const title = (item.title || item.Title || '').trim();
       const desc = item.content || item.summary || '';
-      if (!/event|challenge|commemorative|version/i.test(title)) continue;
+      if (!/event|challenge|commemorative|version|reward/i.test(title)) continue;
 
       const dates = extractDates(title + ' ' + desc);
       if (!dates || dates.eTs <= now) continue;
