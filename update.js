@@ -48,8 +48,8 @@ async function fetchHoyoNews(gid, gameId) {
       const post = item.post || {};
       const title = (post.subject || '').trim();
       const desc = post.content || '';
-      if (!/событи|ивент|испытани|акци|наград|версии|стрим|промокод/i.test(title)) continue;
-      if (/итоги|победител|фан-арт|конкурс|обои|патчноут|описани.*обновлени/i.test(title)) continue;
+            if (!/о событи|временные каналы|прыжок события|ивент|испытани|планарн/i.test(title)) continue;
+      if (/итоги|победител|фан-арт|конкурс|ошибки|фонд риду|магазин|предварительн|объявление о версии/i.test(title)) continue;
       if (seen.has(title)) continue;
 
       const dates = extractDates(title + ' ' + desc);
