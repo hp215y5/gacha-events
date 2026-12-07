@@ -6,6 +6,10 @@ const META = {
   wuwa: { g: 'WuWa', c: '#38bdf8', cur: 'астрита', cost: 160, defRew: 600 }
 };
 
+function getFallbackEnd(days = 21) {
+  return new Date(Date.now() + days * 864e5).toISOString().slice(0, 19);
+}
+
 function extractDates(text) {
   const clean = text.replace(/<[^>]+>/g, ' ');
   const m = clean.match(/(\d{2}\.\d{2}\.\d{4}|\d{4}[./-]\d{2}[./-]\d{2})\s*(?:[-–—~]|по|to)\s*(\d{2}\.\d{2}\.\d{4}|\d{4}[./-]\d{2}[./-]\d{2})/i);
@@ -31,24 +35,31 @@ async function fetchHoyoNews(gid, gameId) {
   const m = META[gid];
   try {
     const base = ['https://bbs-api-os', 'hoyolab.com', 'community', 'painter', 'wapi', 'getNewsList'].join('/').replace('os/', 'os.');
-    const url = `${base}?gids=${gameId}&page_size=20&type=1`;
+    const url = `${base}?gids=${gameId}&page_size=25&type=1`;
     const res = await fetch(url, {
       headers: {
         'x-rpc-language': 'ru-ru',
-        'User-Agent': 'Mozilla/5.0'
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
       }
     });
+    console.log(`HoYoLAB (${gid}) статус:`, res.status);
     const json = await res.json();
     const posts = json?.data?.list || [];
+    console.log(`HoYoLAB (${gid}) найдено постов:`, posts.length);
 
     for (const item of posts) {
       const post = item.post || {};
       const title = (post.subject || '').trim();
       const desc = post.content || '';
-      if (!/событи|ивент|испытани|версии|акци|наград/i.test(title)) continue;
+      if (!/событи|ивент|испытани|акци|наград|версии|стрим|промокод/i.test(title)) continue;
+      if (/итоги|победител|фан-арт|конкурс/i.test(title)) continue;
 
       const dates = extractDates(title + ' ' + desc);
-      if (!dates || dates.eTs <= now) continue;
+      if (dates && dates.eTs <= now) continue;
+
+      // Если пост опубликован больше 25 дней назад и в нём нет дат — пропускаем
+      const createdTs = (post.created_at || 0) * 1000;
+      if (!dates && createdTs && (now - createdTs > 25 * 864e5)) continue;
 
       const pulls = +(m.defRew / m.cost).toFixed(1);
       resList.push({
@@ -57,8 +68,8 @@ async function fetchHoyoNews(gid, gameId) {
         g: m.g,
         c: m.c,
         t: title.slice(0, 65),
-        s: dates.sTs > now ? new Date(dates.sTs).toISOString().slice(0, 19) : '',
-        e: new Date(dates.eTs).toISOString().slice(0, 19),
+        s: (dates && dates.sTs > now) ? new Date(dates.sTs).toISOString().slice(0, 19) : '',
+        e: dates ? new Date(dates.eTs).toISOString().slice(0, 19) : getFallbackEnd(18),
         w: `~${m.defRew} ${m.cur} (~${pulls} кр.)`,
         pulls,
         rewCur: m.defRew
@@ -77,26 +88,29 @@ async function fetchWuwaNews() {
   try {
     const url = ['https://hw-media-cdn-mingchao', 'kurogame.com', 'akiwebsite', 'website2.0', 'json', 'G152', 'en', 'MainMenu.json'].join('/').replace('mingchao/', 'mingchao.');
     const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+    console.log('Kuro Games (WuWa) статус:', res.status);
     const json = await res.json();
     const news = json?.News || json?.news || [];
+    console.log('Kuro Games (WuWa) найдено новостей:', news.length);
 
-    for (const item of news.slice(0, 20)) {
+    for (const item of news.slice(0, 25)) {
       const title = (item.title || item.Title || '').trim();
       const desc = item.content || item.summary || '';
-      if (!/event|challenge|commemorative|version|reward/i.test(title)) continue;
+      if (!/event|challenge|commemorative|version|reward|preview|update/i.test(title)) continue;
+      if (/winner|fanart|cosplay/i.test(title)) continue;
 
       const dates = extractDates(title + ' ' + desc);
-      if (!dates || dates.eTs <= now) continue;
+      if (dates && dates.eTs <= now) continue;
 
       const pulls = +(m.defRew / m.cost).toFixed(1);
       resList.push({
-        id: `kuro_wuwa_${item.id || Date.now()}`,
+        id: `kuro_wuwa_${item.id || Math.random().toString(36).slice(2, 8)}`,
         gid: 'wuwa',
         g: m.g,
         c: m.c,
         t: title.slice(0, 65),
-        s: dates.sTs > now ? new Date(dates.sTs).toISOString().slice(0, 19) : '',
-        e: new Date(dates.eTs).toISOString().slice(0, 19),
+        s: (dates && dates.sTs > now) ? new Date(dates.sTs).toISOString().slice(0, 19) : '',
+        e: dates ? new Date(dates.eTs).toISOString().slice(0, 19) : getFallbackEnd(21),
         w: `~${m.defRew} ${m.cur} (~${pulls} кр.)`,
         pulls,
         rewCur: m.defRew
@@ -125,7 +139,7 @@ async function run() {
 
   const combined = [...activeManual, ...hsr, ...zzz, ...wuwa];
   fs.writeFileSync('events.json', JSON.stringify(combined, null, 2), 'utf8');
-  console.log(`Готово! Всего: ${combined.length} (ручных: ${activeManual.length}, HSR: ${hsr.length}, ZZZ: ${zzz.length}, WuWa: ${wuwa.length})`);
+  console.log(`ИТОГО: ${combined.length} (ручных: ${activeManual.length}, HSR: ${hsr.length}, ZZZ: ${zzz.length}, WuWa: ${wuwa.length})`);
 }
 
 run();
