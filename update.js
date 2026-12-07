@@ -18,16 +18,27 @@ async function fetchGameEvents() {
   for (const f of feeds) {
     try {
       const res = await fetch(f.url);
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.log(`Источник ${f.gid} недоступен: ${res.status}`);
+        continue;
+      }
       const data = await res.json();
-      const list = Array.isArray(data) ? data : (data.events || data.list || []);
+      const list = Array.isArray(data) ? data : (data.events || data.list || Object.values(data));
 
       const m = META[f.gid];
       list.forEach((ev, idx) => {
-        const endStr = ev.end || ev.end_time || ev.endTime;
-        if (!endStr) return;
-        const endTs = typeof endStr === 'number' ? (endStr < 1e12 ? endStr * 1000 : endStr) : new Date(endStr).getTime();
+        if (!ev || typeof ev !== 'object') return;
+        const endRaw = ev.end_time || ev.end || ev.endTime || ev.time_end;
+        if (!endRaw) return;
+
+        const endTs = typeof endRaw === 'number'
+          ? (endRaw < 1e12 ? endRaw * 1000 : endRaw)
+          : new Date(endRaw).getTime();
+
         if (isNaN(endTs) || endTs <= now) return;
+
+        const title = ev.title || ev.name || ev.act_name || '';
+        if (!title || title.includes('Пополнение') || title.includes('Боевой пропуск')) return;
 
         const rewCur = Number(ev.gems || ev.reward || m.defRew);
         const pulls = +(rewCur / m.cost).toFixed(1);
@@ -37,7 +48,7 @@ async function fetchGameEvents() {
           gid: f.gid,
           g: m.g,
           c: m.c,
-          t: ev.title || ev.name || 'Событие патча',
+          t: title,
           e: new Date(endTs).toISOString().slice(0, 19),
           w: `${rewCur} ${m.cur} (~${pulls} кр.)`,
           pulls,
@@ -45,7 +56,7 @@ async function fetchGameEvents() {
         });
       });
     } catch (err) {
-      console.log(`Пропуск ${f.gid}:`, err.message);
+      console.log(`Ошибка ${f.gid}:`, err.message);
     }
   }
   return autoEvents;
@@ -56,14 +67,14 @@ async function run() {
   try {
     manual = JSON.parse(fs.readFileSync('manual_events.json', 'utf8'));
   } catch (e) {
-    console.log('manual_events.json не найден или пуст');
+    console.log('Ошибка чтения manual_events.json:', e.message);
   }
 
   const auto = await fetchGameEvents();
   const combined = [...manual, ...auto];
 
   fs.writeFileSync('events.json', JSON.stringify(combined, null, 2), 'utf8');
-  console.log(`Успешно записано событий: ${combined.length}`);
+  console.log(`Записано событий: ${combined.length} (ручных: ${manual.length}, авто: ${auto.length})`);
 }
 
 run();
