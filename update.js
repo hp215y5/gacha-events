@@ -6,81 +6,124 @@ const META = {
   wuwa: { g: 'WuWa', c: '#38bdf8', cur: 'астрита', cost: 160, defRew: 600 }
 };
 
-async function fetchGameEvents() {
-  let autoEvents = [];
-  const now = Date.now();
+// Парсим даты формата ДД.ММ.ГГГГ или ГГГГ/ММ/ДД из текста анонсов разработчиков
+function extractDates(text) {
+  const clean = text.replace(/<[^>]+>/g, ' ');
+  // Ищем диапазон дат (например: 12.12.2026 - 28.12.2026 или 2026/12/12 - 2026/12/28)
+  const m = clean.match(/(\d{2}\.\d{2}\.\d{4}|\d{4}[./-]\d{2}[./-]\d{2})\s*(?:[-–—~]|по|to)\s*(\d{2}\.\d{2}\.\d{4}|\d{4}[./-]\d{2}[./-]\d{2})/i);
+  if (!m) return null;
 
-  const feeds = [
-    { gid: 'hsr', url: 'https://starrailassistant.top' },
-    { gid: 'zzz', url: 'https://starrailassistant.top' },
-    { gid: 'wuwa', url: 'https://starrailassistant.top' },
-    { gid: 'hsr', url: 'https://githubusercontent.com' },
-    { gid: 'zzz', url: 'https://githubusercontent.com' }
-  ];
-
-  const seenTitles = new Set();
-
-  for (const f of feeds) {
-    try {
-      const res = await fetch(f.url, { headers: { 'User-Agent': 'GachaHub-Bot/1.0' } });
-      if (!res.ok) continue;
-
-      const raw = await res.json();
-      const list = Array.isArray(raw) ? raw : (raw.data || raw.events || raw.list || Object.values(raw));
-      const m = META[f.gid];
-
-      list.forEach((ev, idx) => {
-        if (!ev || typeof ev !== 'object') return;
-
-        const title = (ev.title || ev.name || ev.act_name || '').trim();
-        if (!title || seenTitles.has(f.gid + '_' + title)) return;
-        if (/пополнение|боевой пропуск|battle pass|top-up/i.test(title)) return;
-
-        const endRaw = ev.end_time || ev.end || ev.endTime || ev.time_end || ev.endDate;
-        if (!endRaw) return;
-
-        const endTs = typeof endRaw === 'number'
-          ? (endRaw < 1e12 ? endRaw * 1000 : endRaw)
-          : new Date(endRaw).getTime();
-
-        if (isNaN(endTs) || endTs <= now) return;
-
-        seenTitles.add(f.gid + '_' + title);
-        const rewCur = Number(ev.gems || ev.reward || ev.primogems || m.defRew);
-        const pulls = +(rewCur / m.cost).toFixed(1);
-
-        autoEvents.push({
-          id: `auto_${f.gid}_${ev.id || idx}`,
-          gid: f.gid,
-          g: m.g,
-          c: m.c,
-          t: title,
-          e: new Date(endTs).toISOString().slice(0, 19),
-          w: `${rewCur} ${m.cur} (~${pulls} кр.)`,
-          pulls,
-          rewCur
-        });
-      });
-    } catch (err) {
-      console.log(`Источник ${f.url} пропущен: ${err.message}`);
+  const parseOne = (s) => {
+    if (s.includes('.')) {
+      const [d, mo, y] = s.split('.');
+      return new Date(`${y}-${mo}-${d}T10:00:00Z`).getTime();
     }
+    return new Date(s.replace(/\//g, '-') + 'T10:00:00Z').getTime();
+  };
+
+  const sTs = parseOne(m[1]);
+  const eTs = parseOne(m[2]);
+  if (isNaN(sTs) || isNaN(eTs)) return null;
+  return { sTs, eTs };
+}
+
+// 1. Официальная лента анонсов HoYoLAB (gids: 6 = HSR, 8 = ZZZ)
+async function fetchHoyoNews(gid, gameId) {
+  const resList = [];
+  const now = Date.now();
+  const m = META[gid];
+  try {
+    const url = `https://hoyolab.com{gameId}&page_size=15&type=1`;
+    const res = await fetch(url, { headers: { 'x-rpc-language': 'ru-ru' } });
+    const json = await res.json();
+    const posts = json?.data?.list || [];
+
+    for (const item of posts) {
+      const post = item.post || {};
+      const title = (post.subject || '').trim();
+      const desc = post.content || '';
+      if (!/событи|ивент|испытани|версии|акци/i.test(title)) continue;
+
+      const dates = extractDates(title + ' ' + desc);
+      if (!dates || dates.eTs <= now) continue;
+
+      const pulls = +(m.defRew / m.cost).toFixed(1);
+      resList.push({
+        id: `hoyo_${gid}_${post.post_id}`,
+        gid,
+        g: m.g,
+        c: m.c,
+        t: title.slice(0, 65),
+        s: dates.sTs > now ? new Date(dates.sTs).toISOString().slice(0, 19) : '',
+        e: new Date(dates.eTs).toISOString().slice(0, 19),
+        w: `~${m.defRew} ${m.cur} (~${pulls} кр.)`,
+        pulls,
+        rewCur: m.defRew
+      });
+    }
+  } catch (e) {
+    console.log(`Ошибка HoYoLAB (${gid}):`, e.message);
   }
-  return autoEvents;
+  return resList;
+}
+
+// 2. Официальная лента новостей Wuthering Waves (Kuro Games)
+async function fetchWuwaNews() {
+  const resList = [];
+  const now = Date.now();
+  const m = META.wuwa;
+  try {
+    const url = 'https://kurogame.com';
+    const res = await fetch(url);
+    const json = await res.json();
+    const news = json?.News || json?.news || [];
+
+    for (const item of news.slice(0, 15)) {
+      const title = (item.title || item.Title || '').trim();
+      const desc = item.content || item.summary || '';
+      if (!/event|challenge|commemorative|version/i.test(title)) continue;
+
+      const dates = extractDates(title + ' ' + desc);
+      if (!dates || dates.eTs <= now) continue;
+
+      const pulls = +(m.defRew / m.cost).toFixed(1);
+      resList.push({
+        id: `kuro_wuwa_${item.id || Date.now()}`,
+        gid: 'wuwa',
+        g: m.g,
+        c: m.c,
+        t: title.slice(0, 65),
+        s: dates.sTs > now ? new Date(dates.sTs).toISOString().slice(0, 19) : '',
+        e: new Date(dates.eTs).toISOString().slice(0, 19),
+        w: `~${m.defRew} ${m.cur} (~${pulls} кр.)`,
+        pulls,
+        rewCur: m.defRew
+      });
+    }
+  } catch (e) {
+    console.log('Ошибка Kuro News (WuWa):', e.message);
+  }
+  return resList;
 }
 
 async function run() {
   let manual = [];
   try {
     manual = JSON.parse(fs.readFileSync('manual_events.json', 'utf8'));
-  } catch (e) {
-    console.log('manual_events.json пуст или не найден');
-  }
+  } catch (e) {}
 
-  const auto = await fetchGameEvents();
-  const combined = [...manual, ...auto];
+  const now = Date.now();
+  const activeManual = manual.filter(ev => !ev.e || new Date(ev.e).getTime() > now);
 
+  const [hsr, zzz, wuwa] = await Promise.all([
+    fetchHoyoNews('hsr', 6),
+    fetchHoyoNews('zzz', 8),
+    fetchWuwaNews()
+  ]);
+
+  const combined = [...activeManual, ...hsr, ...zzz, ...wuwa];
   fs.writeFileSync('events.json', JSON.stringify(combined, null, 2), 'utf8');
-  console.log(`Готово! Всего: ${combined.length} (ручных: ${manual.length}, авто: ${auto.length})`);
+  console.log(`Готово! Всего: ${combined.length} (ручных: ${activeManual.length}, HSR: ${hsr.length}, ZZZ: ${zzz.length}, WuWa: ${wuwa.length})`);
 }
 
 run();
