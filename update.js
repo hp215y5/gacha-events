@@ -11,24 +11,32 @@ async function fetchGameEvents() {
   const now = Date.now();
 
   const feeds = [
+    { gid: 'hsr', url: 'https://starrailassistant.top' },
+    { gid: 'zzz', url: 'https://starrailassistant.top' },
+    { gid: 'wuwa', url: 'https://starrailassistant.top' },
     { gid: 'hsr', url: 'https://githubusercontent.com' },
     { gid: 'zzz', url: 'https://githubusercontent.com' }
   ];
 
+  const seenTitles = new Set();
+
   for (const f of feeds) {
     try {
-      const res = await fetch(f.url);
-      if (!res.ok) {
-        console.log(`Источник ${f.gid} недоступен: ${res.status}`);
-        continue;
-      }
-      const data = await res.json();
-      const list = Array.isArray(data) ? data : (data.events || data.list || Object.values(data));
+      const res = await fetch(f.url, { headers: { 'User-Agent': 'GachaHub-Bot/1.0' } });
+      if (!res.ok) continue;
 
+      const raw = await res.json();
+      const list = Array.isArray(raw) ? raw : (raw.data || raw.events || raw.list || Object.values(raw));
       const m = META[f.gid];
+
       list.forEach((ev, idx) => {
         if (!ev || typeof ev !== 'object') return;
-        const endRaw = ev.end_time || ev.end || ev.endTime || ev.time_end;
+
+        const title = (ev.title || ev.name || ev.act_name || '').trim();
+        if (!title || seenTitles.has(f.gid + '_' + title)) return;
+        if (/пополнение|боевой пропуск|battle pass|top-up/i.test(title)) return;
+
+        const endRaw = ev.end_time || ev.end || ev.endTime || ev.time_end || ev.endDate;
         if (!endRaw) return;
 
         const endTs = typeof endRaw === 'number'
@@ -37,10 +45,8 @@ async function fetchGameEvents() {
 
         if (isNaN(endTs) || endTs <= now) return;
 
-        const title = ev.title || ev.name || ev.act_name || '';
-        if (!title || title.includes('Пополнение') || title.includes('Боевой пропуск')) return;
-
-        const rewCur = Number(ev.gems || ev.reward || m.defRew);
+        seenTitles.add(f.gid + '_' + title);
+        const rewCur = Number(ev.gems || ev.reward || ev.primogems || m.defRew);
         const pulls = +(rewCur / m.cost).toFixed(1);
 
         autoEvents.push({
@@ -56,7 +62,7 @@ async function fetchGameEvents() {
         });
       });
     } catch (err) {
-      console.log(`Ошибка ${f.gid}:`, err.message);
+      console.log(`Источник ${f.url} пропущен: ${err.message}`);
     }
   }
   return autoEvents;
@@ -67,15 +73,14 @@ async function run() {
   try {
     manual = JSON.parse(fs.readFileSync('manual_events.json', 'utf8'));
   } catch (e) {
-    console.log('Ошибка чтения manual_events.json:', e.message);
+    console.log('manual_events.json пуст или не найден');
   }
 
   const auto = await fetchGameEvents();
   const combined = [...manual, ...auto];
 
   fs.writeFileSync('events.json', JSON.stringify(combined, null, 2), 'utf8');
-  console.log(`Записано событий: ${combined.length} (ручных: ${manual.length}, авто: ${auto.length})`);
+  console.log(`Готово! Всего: ${combined.length} (ручных: ${manual.length}, авто: ${auto.length})`);
 }
 
 run();
-
